@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Application, Sprite, Assets, Graphics, Text, Circle } from "pixi.js";
+import { Application, Sprite, Assets, Graphics, Text, Circle, Container } from "pixi.js";
+import CoinEffect from "../components/CoinEffect";
+import FlopEffect from "./FlopEffect";
 
 const BirdShooting = () => {
   const gameRef = useRef(null);
@@ -10,12 +12,14 @@ const BirdShooting = () => {
   const [inRound, setInRound] = useState(false);
   const [debugInfo, setDebugInfo] = useState("Initializing...");
   const [assetsLoaded, setAssetsLoaded] = useState(false);
+  const [coinEffects, setCoinEffects] = useState([]);
+  const [flopEffect, setFlopEffect] = useState([]);
 
   const BIRDS = [
-    { key: "sparrow", payout: 5, src: "/sparrow.png", weight: 40, scale: 0.2, color: 0x888888, speed: 6 },
-    { key: "pigeon", payout: 10, src: "/pigeon.png", weight: 35, scale: 0.2, color: 0x555555, speed: 7 },
-    { key: "eagle", payout: 50, src: "/eagle.png", weight: 10, scale: 0.3, color: 0xffff00, speed: 10 },
-    { key: "phonix", payout: 100, src: "/phonix.png", weight: 2, scale: 0.4, color: 0xffff00, speed: 20 },
+    { key: "sparrow", payout: 5, src: "/sparrow.png", weight: 40, scale: 0.2, color: 0x888888, speed: 8, flopChance: 0.5 },
+    { key: "pigeon", payout: 10, src: "/pigeon.png", weight: 35, scale: 0.2, color: 0x555555, speed: 7, flopChance: 0.3 },
+    { key: "eagle", payout: 50, src: "/eagle.png", weight: 10, scale: 0.3, color: 0xffff00, speed: 10, flopChance: 0.2 },
+    { key: "phoenix", payout: 100, src: "/phoenix.png", weight: 2, scale: 0.4, color: 0xffff00, speed: 20, flopChance: 0.05 },
   ];
 
   const backgroundSrc = "/background.png"; // Set your background image path
@@ -24,10 +28,48 @@ const BirdShooting = () => {
     const total = BIRDS.reduce((s, b) => s + b.weight, 0); 
     let r = Math.random() * total;
     for (let b of BIRDS) {
-      r = r - b.weight;
+      r = r - b.weight; 
       if (r <= 0) return b;
     }
     return BIRDS[0];
+  };
+
+  function spawnKillEffect(app, x, y, color = 0xff0000){
+    const particles = [];
+
+    for(let i=0; i<28; i++){
+      const g = new Graphics();
+      const size = Math.random() * 4 + 2  // random small circle
+      g.circle(0, 0, size)
+      g.fill(color);
+      g.x = x
+      g.y = y
+      g.vx = (Math.random() - 0.5) * 12; // faster direction
+      g.vy = (Math.random() - 0.5) * 12;
+      g.alpha = 1;
+
+      app.stage.addChild(g);
+      particles.push(g);
+    }
+
+    const update = () =>{
+      particles.forEach((p, idx)=> {
+        p.x += p.vx
+        p.y += p.vy
+        p.alpha -= 0.05;
+        if(p.alpha <= 0){
+          app.stage.removeChild(p);
+          particles.splice(idx, 1);
+        }
+      });
+
+      // cleanup ticker
+      if(particles.length === 0){
+        app.ticker.remove(update);
+      }
+    };
+
+    app.ticker.add(update)
   };
 
   // Calculate speed based on payout (higher payout = faster speed)
@@ -87,18 +129,27 @@ const BirdShooting = () => {
               graphics.circle(0, 0, 30);
               graphics.fill(bird.color);
               // Highlight for visibility
-              graphics.setStrokeStyle(4, 0xff0000);
-              graphics.circle(0, 0, 30);
+              graphics.stroke({ width: 4, color: 0xff0000});
+
               const text = new Text({
                 text: bird.key,
                 style: {
                   fontSize: 14,
                   fill: 0xffffff,
-                  stroke: 0x000000,
-                  strokeThickness: 2,
+                  stroke: {
+                    color: 0x000000,
+                    width: 2,
+                  },
                   fontWeight: "bold",
                 }
               });
+              text.anchor.set(0.5);
+              text.y = -5
+
+
+              const container = new Container();
+              container.addChild(graphics);
+              container.addChild(text)
 
               // Special graphics for Phoenix
               if (bird.key === "phoenix") {
@@ -109,15 +160,12 @@ const BirdShooting = () => {
                 const flame = new Graphics();
                 flame.circle(0, -40, 15);
                 flame.fill(0xffaa00);
-                graphics.addChild(flame);
+                container.addChild(flame);
               } else {
                 graphics.circle(0, 0, 30);
                 graphics.fill(bird.color);
               }
 
-              text.anchor.set(0.5);
-              text.y = -5;
-              graphics.addChild(text);
               const placeholderTexture = app.renderer.generateTexture(graphics);
               Assets.cache.set(bird.key, placeholderTexture);
               setDebugInfo(`Failed to load ${bird.src}, using bright placeholder`);
@@ -178,8 +226,6 @@ const BirdShooting = () => {
       sprite.anchor.set(0.5);
       sprite.x = Math.random() < 0.5 ? -40 : app.screen.width + 40;
       sprite.y = Math.random() * (app.screen.height - 100) + 50;
-      // sprite.vx = sprite.x < 0 ? 5 : -5;
-      // sprite.def = def;
       
       // const baseSpeed = getSpeed(def.payout);
       sprite.vx = sprite.x < 0 ? def.speed : -def.speed;
@@ -191,10 +237,41 @@ const BirdShooting = () => {
 
       // Set fixed circular hit area (birds are small; so make target area visible)
       sprite.hitArea = new Circle(0, 0, 100);
-
       sprite.on('pointerdown', () => {
-        setBalance(bal => bal + def.payout);
+        const isFlop = Math.random() < def.flopChance;
         setHits(h => h + 1);
+        const rect = gameRef.current.getBoundingClientRect();
+
+        if(isFlop){
+          const flopSound = new Audio("/flop-hit.wav");
+          flopSound.volume = 0.8
+          flopSound.play();
+
+          setFlopEffect(prev => [
+            ...prev,
+            { id: Date.now(),
+              x: sprite.x + rect.left,
+              y: sprite.y + rect.top
+            }
+          ])
+          setDebugInfo(`Oops! ${def.key} was a flop 🪶 (no reward)`);
+        }else{
+          setBalance(bal => bal + def.payout);
+          const hitSound = new Audio("/hit.wav")
+          hitSound.volume = 0.6
+          hitSound.play()
+
+          setCoinEffects( prev => [
+            ...prev,
+            { id: Date.now(),
+              x: sprite.x + rect.left,
+              y: sprite.y + rect.top
+            }
+          ]);
+          setDebugInfo(`Hit ${def.key}! +₹${def.payout}`)
+        }
+        // spawnKillEffect(app, sprite.x, sprite.y)
+
         if (app.stage) app.stage.removeChild(sprite);
         const idx = birds.indexOf(sprite);
         if (idx !== -1) birds.splice(idx, 1);
@@ -282,6 +359,26 @@ const BirdShooting = () => {
           position: 'relative'
         }} 
       />
+
+      {coinEffects.map(effect => (
+        <CoinEffect 
+        key={effect.id}
+        x={effect.x}
+        y={effect.y}
+        onComplete={() => 
+          setCoinEffects(prev => prev.filter(e => e.id !== effect.id))
+        }
+        />
+      ))}
+
+      { flopEffect.map(effect => (
+        <FlopEffect 
+        key={effect.id}
+        x={effect.x}
+        y={effect.y}
+        onComplete={() => setFlopEffect(prev => prev.filter(e => e.id !== effect.id))}
+        />
+      ))}
       
       <div style={{ 
         marginTop: '20px', 
